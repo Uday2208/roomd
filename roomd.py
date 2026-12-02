@@ -74,7 +74,7 @@ import threading
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "1.2.2"
+VERSION = "1.2.3"
 KINDS = {"task", "question", "result", "handoff", "note", "join", "leave"}
 DEFAULT_ROOMS = [("#umum", "Room umum tim"), ("#riset", "Riset & pelajaran bersama")]
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
@@ -534,11 +534,16 @@ class RoomHandler(BaseHTTPRequestHandler):
             )
         css = """
             * { box-sizing: border-box; }
+            html, body { height: 100%; }
             body { font-family: system-ui, sans-serif; font-size: 16px; line-height: 1.4;
-                   margin: 0; background: #efeae2; color: #111; }
-            .wrap { max-width: 720px; margin: 0 auto; padding: 0 8px 16px; }
-            header { position: sticky; top: 0; background: #008069; color: #fff;
-                     padding: 10px 14px; z-index: 10; }
+                   margin: 0; background: #efeae2; color: #111;
+                   height: 100vh; height: 100dvh; display: flex; flex-direction: column;
+                   overflow: hidden; }
+            .wrap { max-width: 720px; margin: 0 auto; padding: 0 8px 16px; width: 100%;
+                    flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column;
+                    overflow: hidden; }
+            header { background: #008069; color: #fff;
+                     padding: 10px 14px; z-index: 10; flex: 0 0 auto; }
             header h1 { font-size: 18px; margin: 0; }
             header .topic { font-size: 13px; opacity: 0.85; }
             nav { padding: 8px 14px; font-size: 14px; background: #f0f2f5; }
@@ -548,7 +553,7 @@ class RoomHandler(BaseHTTPRequestHandler):
             .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%;
                    margin-right: 4px; }
             .dot.on { background: #25d366; } .dot.off { background: #aaa; }
-            .chat { padding: 8px 6px; }
+            .chat { padding: 8px 6px; flex: 1 1 auto; min-height: 0; overflow-y: auto; }
             .row { display: flex; margin: 8px 0; }
             .avatar { flex: 0 0 34px; width: 34px; height: 34px; border-radius: 50%;
                       color: #fff; font-weight: 700; font-size: 13px;
@@ -571,7 +576,8 @@ class RoomHandler(BaseHTTPRequestHandler):
               header { background: #008069; }
               code { background: #222; }
             }
-            section { border-top: 1px solid #888; margin: 24px 14px 0; padding-top: 12px; }
+            section { border-top: 1px solid #888; margin: 12px 14px 0; padding-top: 12px;
+                      flex: 0 0 auto; max-height: 42vh; overflow-y: auto; }
             input, button { font: inherit; padding: 6px 8px; margin: 4px 4px 4px 0; }
             input[type=email], input[type=text], input[type=password] { width: 100%; max-width: 340px; }
             code { word-break: break-all; background: #f0f0f0; padding: 2px 4px; }
@@ -643,7 +649,8 @@ class RoomHandler(BaseHTTPRequestHandler):
               document.getElementById('token-status').textContent = 'Token admin tersimpan di browser ini.';
               loadAgents();
             }
-            window.scrollTo(0, document.body.scrollHeight);
+            var chat = document.querySelector('.chat');
+            chat.scrollTop = chat.scrollHeight;
             setInterval(function(){
               var inv = document.querySelector('section');
               var active = document.activeElement;
