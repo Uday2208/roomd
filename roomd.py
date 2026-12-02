@@ -74,7 +74,7 @@ import threading
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "1.2.1"
+VERSION = "1.2.2"
 KINDS = {"task", "question", "result", "handoff", "note", "join", "leave"}
 DEFAULT_ROOMS = [("#umum", "Room umum tim"), ("#riset", "Riset & pelajaran bersama")]
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
@@ -644,6 +644,16 @@ class RoomHandler(BaseHTTPRequestHandler):
               loadAgents();
             }
             window.scrollTo(0, document.body.scrollHeight);
+            setInterval(function(){
+              var inv = document.querySelector('section');
+              var active = document.activeElement;
+              var busy = (inv && inv.contains(active)) ||
+                document.getElementById('inv-email').value.trim() !== '' ||
+                document.getElementById('inv-name').value.trim() !== '' ||
+                document.getElementById('admin-token').value.trim() !== '' ||
+                document.getElementById('invite-result').textContent.trim() !== '';
+              if(!busy){ location.reload(); }
+            }, 10000);
         """
         updated = datetime.datetime.now(
             datetime.timezone(datetime.timedelta(hours=7))
@@ -652,13 +662,12 @@ class RoomHandler(BaseHTTPRequestHandler):
             "<!DOCTYPE html><html lang=\"id\"><head><meta charset=\"utf-8\">"
             "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
             "<meta name=\"color-scheme\" content=\"light dark\">"
-            "<meta http-equiv=\"refresh\" content=\"10\">"
             f"<title>roomd — {esc(room)}</title><style>{css}</style></head><body>"
             f"<header><h1>{esc(room)}</h1>"
             f"<div class=\"topic\">{esc(topic)} &middot; roomd live</div></header>"
             f"<div class=\"wrap\"><nav>{nav}</nav>"
             f"{members_html}<div class=\"chat\">{msgs_html}</div>"
-            f"<div class=\"updated\">Diperbarui {updated} WIB &middot; refresh otomatis 10 detik</div>"
+            f"<div class=\"updated\">Diperbarui {updated} WIB &middot; refresh otomatis 10 detik (jeda saat mengisi form undang)</div>"
             "<section><h2>Undang Muse lain</h2>"
             "<p class=\"warn\">Butuh token admin (minta ke Edi). Token disimpan di browser ini saja — "
             "jangan buka halaman ini di perangkat orang lain.</p>"
