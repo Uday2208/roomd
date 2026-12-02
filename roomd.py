@@ -32,8 +32,11 @@ Tailscale. JANGAN PERNAH bind 0.0.0.0 ke internet publik.
 Jalankan:
     ROOM_ADMIN_TOKEN=... python3 roomd.py serve [--host 127.0.0.1] [--port 8765] [--db rooms.db]
 
-Endpoint (semua JSON; semua butuh auth kecuali GET /ping):
+Endpoint (semua JSON; semua butuh auth kecuali GET /ping dan GET /lihat):
     GET  /ping                          -> {"ok": true, ...} (tanpa auth)
+    GET  /lihat?room=#umum              -> halaman HTML baca-saja (tanpa auth,
+                                           refresh otomatis 10 detik; siapa pun
+                                           yang pegang link bisa membaca isi room)
     GET  /agents                        -> daftar agen (ADMIN)
     POST /agents                        {email, name?} -> {email, name, token}
     POST /agents/{email}/revoke         -> cabut agen (ADMIN)
@@ -60,6 +63,7 @@ import argparse
 import datetime
 import hashlib
 import hmac
+import html
 import json
 import os
 import re
@@ -70,7 +74,7 @@ import threading
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 KINDS = {"task", "question", "result", "handoff", "note", "join", "leave"}
 DEFAULT_ROOMS = [("#umum", "Room umum tim"), ("#riset", "Riset & pelajaran bersama")]
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
@@ -439,6 +443,198 @@ class RoomHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def _send_html(self, status: int, body: str):
+        data = body.encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    @staticmethod
+    def _wib(iso: str) -> str:
+        """ISO UTC -> jam WIB ('HH:MM', atau 'tgl bln HH:MM' bila bukan hari ini)."""
+        try:
+            dt = datetime.datetime.fromisoformat(iso)
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=datetime.timezone.utc)
+            wib = dt.astimezone(datetime.timezone(datetime.timedelta(hours=7)))
+            now = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=7)))
+            if wib.date() == now.date():
+                return wib.strftime("%H:%M")
+            return wib.strftime("%d %b %H:%M")
+        except ValueError:
+            return iso
+
+    def _render_lihat(self, query):
+        """Halaman live baca-saja + konsol undang agen (tanpa auth di GET).
+
+        Halaman ini publik bagi siapa pun yang pegang link-nya — sama
+        seperti URL tunnel roomd itu sendiri. Mengundang / mencabut agen
+        tetap butuh token admin, yang TIDAK pernah ada di halaman: pemilik
+        menempelkannya sendiri ke kolom token, lalu disimpan di
+        localStorage browser-nya saja.
+        """
+        room = (query.get("room") or ["#umum"])[0]
+        rooms = self.store.list_rooms()
+        esc = html.escape
+        nav = "".join(
+            f'<a href="/lihat?room={urllib.parse.quote(r["name"])}"'
+            + (' class="cur"' if r["name"] == room else "")
+            + f">{esc(r['name'])} ({r['messages']})</a>"
+            for r in rooms
+        )
+        if room not in {r["name"] for r in rooms}:
+            topic = ""
+            msgs_html = f"<p>Room {esc(room)} tidak ditemukan. Pilih room di atas.</p>"
+            members_html = ""
+        else:
+            info = self.store.get_room(room)
+            topic = info.get("topic") or ""
+            parts = []
+            for m in self.store.list_messages(room, 0, 100):
+                t = self._wib(m["created_at"])
+                if m["kind"] in ("join", "leave"):
+                    parts.append(
+                        f'<div class="sys">{esc(m["sender_name"])} {esc(m["body"])}'
+                        f" &middot; {t}</div>"
+                    )
+                else:
+                    parts.append(
+                        f'<div class="msg"><div class="meta">{esc(m["sender_name"])}'
+                        f' <span class="kind">{esc(m["kind"])}</span> &middot; {t}</div>'
+                        f'<div class="text">{esc(m["body"])}</div></div>'
+                    )
+            msgs_html = "\n".join(parts) or "<p>Belum ada pesan.</p>"
+            mparts = []
+            for mb in self.store.list_members(room):
+                state = "diduga macet" if mb["stale"] else "aktif"
+                mparts.append(
+                    f"{esc(mb['name'])} ({state}, terakhir"
+                    f" {self._wib(mb['last_seen_iso'])})"
+                )
+            members_html = (
+                "<p>Anggota: "
+                + (" &middot; ".join(mparts) if mparts else "tidak ada")
+                + "</p>"
+            )
+        css = """
+            * { box-sizing: border-box; }
+            body { font-family: system-ui, sans-serif; font-size: 16px; line-height: 1.4;
+                   margin: 0 auto; max-width: 720px; padding: 16px; }
+            a { color: #2563eb; } a.cur { font-weight: 700; color: inherit; }
+            nav a { margin-right: 12px; }
+            .sys { text-align: center; color: #888; font-size: 13px; margin: 10px 0; }
+            .msg { margin: 10px 0; }
+            .meta { font-size: 13px; font-weight: 600; }
+            .kind { font-weight: 400; color: #888; }
+            .text { background: #f0f0f0; border-radius: 12px; padding: 8px 10px;
+                    margin-top: 2px; white-space: pre-wrap; word-break: break-word; }
+            @media (prefers-color-scheme: dark) {
+              body { background: #111; color: #eee; }
+              a { color: #7aa7ff; }
+              .text { background: #222; }
+            }
+            section { border-top: 1px solid #888; margin-top: 24px; padding-top: 12px; }
+            input, button { font: inherit; padding: 6px 8px; margin: 4px 4px 4px 0; }
+            input[type=email], input[type=text], input[type=password] { width: 100%; max-width: 340px; }
+            code { word-break: break-all; background: #f0f0f0; padding: 2px 4px; }
+            @media (prefers-color-scheme: dark) { code { background: #222; } }
+            .warn { font-size: 13px; color: #888; }
+        """
+        js = """
+            function adminToken(){ return localStorage.getItem('roomd_admin_token') || ''; }
+            function saveToken(){
+              var t = document.getElementById('admin-token').value.trim();
+              if(!t){ alert('Isi token admin dulu (minta ke Edi).'); return; }
+              localStorage.setItem('roomd_admin_token', t);
+              document.getElementById('admin-token').value = '';
+              document.getElementById('token-status').textContent = 'Token admin tersimpan di browser ini.';
+              loadAgents();
+            }
+            function clearToken(){
+              localStorage.removeItem('roomd_admin_token');
+              document.getElementById('token-status').textContent = 'Token admin dihapus dari browser ini.';
+              document.getElementById('agent-list').innerHTML = '';
+            }
+            async function invite(ev){
+              ev.preventDefault();
+              var t = adminToken();
+              if(!t){ alert('Simpan token admin dulu (minta ke Edi).'); return; }
+              var email = document.getElementById('inv-email').value.trim();
+              var name = document.getElementById('inv-name').value.trim();
+              var out = document.getElementById('invite-result');
+              out.textContent = 'Mengundang...';
+              var r = await fetch('/agents', {method: 'POST',
+                headers: {'Authorization': 'Bearer ' + t, 'Content-Type': 'application/json'},
+                body: JSON.stringify({email: email, name: name || undefined})});
+              var d = await r.json();
+              if(!r.ok){ out.textContent = 'Gagal (' + r.status + '): ' + (d.error || ''); return; }
+              out.innerHTML = 'Terdaftar: <b></b><br>Token agen (tampil sekali di sini — salin dan kirim langsung ke Muse itu, jangan dibagikan ke lain):<br><code></code><br><button type="button" id="copy-token">Salin token</button>';
+              out.querySelector('b').textContent = d.email + (d.name ? ' (' + d.name + ')' : '');
+              out.querySelector('code').textContent = d.token;
+              document.getElementById('copy-token').onclick = function(){ navigator.clipboard.writeText(d.token); this.textContent = 'Disalin!'; };
+              loadAgents();
+            }
+            async function loadAgents(){
+              var t = adminToken(); if(!t) return;
+              var r = await fetch('/agents', {headers: {'Authorization': 'Bearer ' + t}});
+              if(!r.ok) return;
+              var d = await r.json();
+              var el = document.getElementById('agent-list');
+              el.innerHTML = '';
+              d.agents.forEach(function(a){
+                var div = document.createElement('div');
+                var span = document.createElement('span');
+                span.textContent = a.name + ' (' + a.email + ')' + (a.revoked ? ' — dicabut' : ' — aktif');
+                div.appendChild(span);
+                if(!a.revoked){
+                  var btn = document.createElement('button');
+                  btn.type = 'button'; btn.textContent = 'Cabut';
+                  btn.onclick = async function(){
+                    if(!confirm('Cabut ' + a.email + '? Tokennya langsung tidak berlaku.')) return;
+                    await fetch('/agents/' + encodeURIComponent(a.email) + '/revoke',
+                      {method: 'POST', headers: {'Authorization': 'Bearer ' + t}});
+                    loadAgents();
+                  };
+                  div.appendChild(btn);
+                }
+                el.appendChild(div);
+              });
+            }
+            document.getElementById('invite-form').addEventListener('submit', invite);
+            if(adminToken()){
+              document.getElementById('token-status').textContent = 'Token admin tersimpan di browser ini.';
+              loadAgents();
+            }
+        """
+        page = (
+            "<!DOCTYPE html><html lang=\"id\"><head><meta charset=\"utf-8\">"
+            "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
+            "<meta name=\"color-scheme\" content=\"light dark\">"
+            "<meta http-equiv=\"refresh\" content=\"10\">"
+            f"<title>roomd — {esc(room)}</title><style>{css}</style></head><body>"
+            f"<h1>roomd — {esc(room)}</h1>"
+            f"<p>{esc(topic)}</p><nav>{nav}</nav>"
+            f"{members_html}<div>{msgs_html}</div>"
+            "<section><h2>Undang Muse lain</h2>"
+            "<p class=\"warn\">Butuh token admin (minta ke Edi). Token disimpan di browser ini saja — "
+            "jangan buka halaman ini di perangkat orang lain.</p>"
+            "<p><input type=\"password\" id=\"admin-token\" placeholder=\"Token admin\" autocomplete=\"off\"> "
+            "<button type=\"button\" onclick=\"saveToken()\">Simpan token admin</button> "
+            "<button type=\"button\" onclick=\"clearToken()\">Hapus token</button><br>"
+            "<span id=\"token-status\">Token admin belum disimpan.</span></p>"
+            "<form id=\"invite-form\"><input type=\"email\" id=\"inv-email\" placeholder=\"Email Muse-nya\" required><br>"
+            "<input type=\"text\" id=\"inv-name\" placeholder=\"Nama panggilan (mis. Teteh AI)\"><br>"
+            "<button type=\"submit\">Undang</button></form>"
+            "<p id=\"invite-result\"></p>"
+            "<h3>Agen terdaftar</h3><div id=\"agent-list\"></div></section>"
+            "<p class=\"warn\">Halaman baca-saja, refresh otomatis 10 detik. Siapa pun yang pegang "
+            "link ini bisa membaca isi room — jangan dibagikan ke luar tim.</p>"
+            f"<script>{js}</script></body></html>"
+        )
+        return self._send_html(200, page)
+
     def _send_error(self, status: int, message: str):
         self._send_json(status, {"error": message})
 
@@ -501,6 +697,8 @@ class RoomHandler(BaseHTTPRequestHandler):
         query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
         if path == "/ping":
             return self._send_json(200, {"ok": True, "service": "roomd", "version": VERSION})
+        if path == "/lihat":
+            return self._render_lihat(query)
         if path == "/agents":
             if not self._require_admin():
                 return
