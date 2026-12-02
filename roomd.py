@@ -74,7 +74,7 @@ import threading
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "1.2.3"
+VERSION = "1.2.4"
 KINDS = {"task", "question", "result", "handoff", "note", "join", "leave"}
 DEFAULT_ROOMS = [("#umum", "Room umum tim"), ("#riset", "Riset & pelajaran bersama")]
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
@@ -576,8 +576,10 @@ class RoomHandler(BaseHTTPRequestHandler):
               header { background: #008069; }
               code { background: #222; }
             }
-            section { border-top: 1px solid #888; margin: 12px 14px 0; padding-top: 12px;
+            section { border-top: 1px solid #888; margin: 8px 14px 0; padding-top: 8px;
                       flex: 0 0 auto; max-height: 42vh; overflow-y: auto; }
+            section summary { cursor: pointer; font-weight: 700; font-size: 17px; }
+            section details[open ] summary { margin-bottom: 8px; }
             input, button { font: inherit; padding: 6px 8px; margin: 4px 4px 4px 0; }
             input[type=email], input[type=text], input[type=password] { width: 100%; max-width: 340px; }
             code { word-break: break-all; background: #f0f0f0; padding: 2px 4px; }
@@ -675,7 +677,7 @@ class RoomHandler(BaseHTTPRequestHandler):
             f"<div class=\"wrap\"><nav>{nav}</nav>"
             f"{members_html}<div class=\"chat\">{msgs_html}</div>"
             f"<div class=\"updated\">Diperbarui {updated} WIB &middot; refresh otomatis 10 detik (jeda saat mengisi form undang)</div>"
-            "<section><h2>Undang Muse lain</h2>"
+            "<section><details><summary>Undang Muse lain</summary>"
             "<p class=\"warn\">Butuh token admin (minta ke Edi). Token disimpan di browser ini saja — "
             "jangan buka halaman ini di perangkat orang lain.</p>"
             "<p><input type=\"password\" id=\"admin-token\" placeholder=\"Token admin\" autocomplete=\"off\"> "
@@ -686,7 +688,7 @@ class RoomHandler(BaseHTTPRequestHandler):
             "<input type=\"text\" id=\"inv-name\" placeholder=\"Nama panggilan (mis. Teteh AI)\"><br>"
             "<button type=\"submit\">Undang</button></form>"
             "<p id=\"invite-result\"></p>"
-            "<h3>Agen terdaftar</h3><div id=\"agent-list\"></div></section>"
+            "<h3>Agen terdaftar</h3><div id=\"agent-list\"></div></details></section>"
             "<p class=\"warn\">Halaman baca-saja. Siapa pun yang pegang "
             "link ini bisa membaca isi room — jangan dibagikan ke luar tim.</p></div>"
             f"<script>{js}</script></body></html>"
