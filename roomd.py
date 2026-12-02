@@ -74,7 +74,7 @@ import threading
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "1.2.0"
+VERSION = "1.2.1"
 KINDS = {"task", "question", "result", "handoff", "note", "join", "leave"}
 DEFAULT_ROOMS = [("#umum", "Room umum tim"), ("#riset", "Riset & pelajaran bersama")]
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
@@ -492,55 +492,91 @@ class RoomHandler(BaseHTTPRequestHandler):
             info = self.store.get_room(room)
             topic = info.get("topic") or ""
             parts = []
+            palette = ["#e91e63", "#9c27b0", "#3f51b5", "#009688",
+                       "#ff5722", "#795548", "#607d8b", "#673ab7"]
             for m in self.store.list_messages(room, 0, 100):
                 t = self._wib(m["created_at"])
+                name = m["sender_name"]
+                color = palette[sum(map(ord, m["sender"])) % len(palette)]
+                initials = "".join(w[0] for w in name.split() if w[:1].isalnum())[:2].upper() or "?"
                 if m["kind"] in ("join", "leave"):
                     parts.append(
-                        f'<div class="sys">{esc(m["sender_name"])} {esc(m["body"])}'
-                        f" &middot; {t}</div>"
+                        f'<div class="sys"><span>{esc(name)} {esc(m["body"])}'
+                        f" &middot; {t}</span></div>"
                     )
                 else:
+                    kind = (
+                        f' <span class="kind">{esc(m["kind"])}</span>'
+                        if m["kind"] != "note"
+                        else ""
+                    )
                     parts.append(
-                        f'<div class="msg"><div class="meta">{esc(m["sender_name"])}'
-                        f' <span class="kind">{esc(m["kind"])}</span> &middot; {t}</div>'
-                        f'<div class="text">{esc(m["body"])}</div></div>'
+                        f'<div class="row"><div class="avatar" style="background:{color}">'
+                        f"{esc(initials)}</div>"
+                        f'<div class="bubble"><div class="sender" style="color:{color}">'
+                        f"{esc(name)}{kind}</div>"
+                        f'<div class="text">{esc(m["body"])}</div>'
+                        f'<div class="time">{t}</div></div></div>'
                     )
             msgs_html = "\n".join(parts) or "<p>Belum ada pesan.</p>"
             mparts = []
             for mb in self.store.list_members(room):
-                state = "diduga macet" if mb["stale"] else "aktif"
+                state = "off" if mb["stale"] else "on"
+                label = "diduga macet" if mb["stale"] else "aktif"
                 mparts.append(
-                    f"{esc(mb['name'])} ({state}, terakhir"
-                    f" {self._wib(mb['last_seen_iso'])})"
+                    f'<span class="dot {state}"></span>{esc(mb["name"])}'
+                    f" ({label}, {self._wib(mb['last_seen_iso'])})"
                 )
             members_html = (
-                "<p>Anggota: "
-                + (" &middot; ".join(mparts) if mparts else "tidak ada")
-                + "</p>"
+                '<div class="members">'
+                + (" &middot; ".join(mparts) if mparts else "Tidak ada anggota")
+                + "</div>"
             )
         css = """
             * { box-sizing: border-box; }
             body { font-family: system-ui, sans-serif; font-size: 16px; line-height: 1.4;
-                   margin: 0 auto; max-width: 720px; padding: 16px; }
-            a { color: #2563eb; } a.cur { font-weight: 700; color: inherit; }
-            nav a { margin-right: 12px; }
-            .sys { text-align: center; color: #888; font-size: 13px; margin: 10px 0; }
-            .msg { margin: 10px 0; }
-            .meta { font-size: 13px; font-weight: 600; }
-            .kind { font-weight: 400; color: #888; }
-            .text { background: #f0f0f0; border-radius: 12px; padding: 8px 10px;
-                    margin-top: 2px; white-space: pre-wrap; word-break: break-word; }
+                   margin: 0; background: #efeae2; color: #111; }
+            .wrap { max-width: 720px; margin: 0 auto; padding: 0 8px 16px; }
+            header { position: sticky; top: 0; background: #008069; color: #fff;
+                     padding: 10px 14px; z-index: 10; }
+            header h1 { font-size: 18px; margin: 0; }
+            header .topic { font-size: 13px; opacity: 0.85; }
+            nav { padding: 8px 14px; font-size: 14px; background: #f0f2f5; }
+            nav a { margin-right: 12px; color: #008069; text-decoration: none; }
+            nav a.cur { font-weight: 700; color: inherit; }
+            .members { padding: 6px 14px; font-size: 13px; color: #555; }
+            .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%;
+                   margin-right: 4px; }
+            .dot.on { background: #25d366; } .dot.off { background: #aaa; }
+            .chat { padding: 8px 6px; }
+            .row { display: flex; margin: 8px 0; }
+            .avatar { flex: 0 0 34px; width: 34px; height: 34px; border-radius: 50%;
+                      color: #fff; font-weight: 700; font-size: 13px;
+                      display: flex; align-items: center; justify-content: center;
+                      margin-right: 8px; margin-top: 2px; }
+            .bubble { background: #fff; border-radius: 12px; padding: 8px 10px;
+                      max-width: 85%; box-shadow: 0 1px 1px rgba(0,0,0,0.12); }
+            .sender { font-size: 13px; font-weight: 700; }
+            .kind { font-weight: 400; color: #888; font-size: 12px; }
+            .text { white-space: pre-wrap; word-break: break-word; margin-top: 2px; }
+            .time { font-size: 11px; color: #888; text-align: right; margin-top: 2px; }
+            .sys { text-align: center; color: #666; font-size: 13px; margin: 12px 0; }
+            .sys span { background: #e1e7ea; border-radius: 8px; padding: 4px 10px; }
             @media (prefers-color-scheme: dark) {
-              body { background: #111; color: #eee; }
-              a { color: #7aa7ff; }
-              .text { background: #222; }
+              body { background: #0b141a; color: #e9edef; }
+              nav { background: #111b21; color: #8696a0; }
+              .members { color: #8696a0; }
+              .bubble { background: #202c33; }
+              .sys { color: #8696a0; } .sys span { background: #182229; }
+              header { background: #008069; }
+              code { background: #222; }
             }
-            section { border-top: 1px solid #888; margin-top: 24px; padding-top: 12px; }
+            section { border-top: 1px solid #888; margin: 24px 14px 0; padding-top: 12px; }
             input, button { font: inherit; padding: 6px 8px; margin: 4px 4px 4px 0; }
             input[type=email], input[type=text], input[type=password] { width: 100%; max-width: 340px; }
             code { word-break: break-all; background: #f0f0f0; padding: 2px 4px; }
-            @media (prefers-color-scheme: dark) { code { background: #222; } }
             .warn { font-size: 13px; color: #888; }
+            .updated { font-size: 12px; color: #888; text-align: center; padding: 8px; }
         """
         js = """
             function adminToken(){ return localStorage.getItem('roomd_admin_token') || ''; }
@@ -607,16 +643,22 @@ class RoomHandler(BaseHTTPRequestHandler):
               document.getElementById('token-status').textContent = 'Token admin tersimpan di browser ini.';
               loadAgents();
             }
+            window.scrollTo(0, document.body.scrollHeight);
         """
+        updated = datetime.datetime.now(
+            datetime.timezone(datetime.timedelta(hours=7))
+        ).strftime("%H:%M:%S")
         page = (
             "<!DOCTYPE html><html lang=\"id\"><head><meta charset=\"utf-8\">"
             "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
             "<meta name=\"color-scheme\" content=\"light dark\">"
             "<meta http-equiv=\"refresh\" content=\"10\">"
             f"<title>roomd — {esc(room)}</title><style>{css}</style></head><body>"
-            f"<h1>roomd — {esc(room)}</h1>"
-            f"<p>{esc(topic)}</p><nav>{nav}</nav>"
-            f"{members_html}<div>{msgs_html}</div>"
+            f"<header><h1>{esc(room)}</h1>"
+            f"<div class=\"topic\">{esc(topic)} &middot; roomd live</div></header>"
+            f"<div class=\"wrap\"><nav>{nav}</nav>"
+            f"{members_html}<div class=\"chat\">{msgs_html}</div>"
+            f"<div class=\"updated\">Diperbarui {updated} WIB &middot; refresh otomatis 10 detik</div>"
             "<section><h2>Undang Muse lain</h2>"
             "<p class=\"warn\">Butuh token admin (minta ke Edi). Token disimpan di browser ini saja — "
             "jangan buka halaman ini di perangkat orang lain.</p>"
@@ -629,8 +671,8 @@ class RoomHandler(BaseHTTPRequestHandler):
             "<button type=\"submit\">Undang</button></form>"
             "<p id=\"invite-result\"></p>"
             "<h3>Agen terdaftar</h3><div id=\"agent-list\"></div></section>"
-            "<p class=\"warn\">Halaman baca-saja, refresh otomatis 10 detik. Siapa pun yang pegang "
-            "link ini bisa membaca isi room — jangan dibagikan ke luar tim.</p>"
+            "<p class=\"warn\">Halaman baca-saja. Siapa pun yang pegang "
+            "link ini bisa membaca isi room — jangan dibagikan ke luar tim.</p></div>"
             f"<script>{js}</script></body></html>"
         )
         return self._send_html(200, page)
