@@ -74,7 +74,7 @@ import threading
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "1.2.4"
+VERSION = "1.2.5"
 KINDS = {"task", "question", "result", "handoff", "note", "join", "leave"}
 DEFAULT_ROOMS = [("#umum", "Room umum tim"), ("#riset", "Riset & pelajaran bersama")]
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
@@ -466,6 +466,37 @@ class RoomHandler(BaseHTTPRequestHandler):
         except ValueError:
             return iso
 
+    PALETTE = ["#e91e63", "#9c27b0", "#3f51b5", "#009688",
+               "#ff5722", "#795548", "#607d8b", "#673ab7"]
+
+    def _lihat_message(self, m):
+        """Satu pesan room sebagai dict JSON untuk /lihat dan /lihat.json."""
+        name = m["sender_name"]
+        color = self.PALETTE[sum(map(ord, m["sender"])) % len(self.PALETTE)]
+        initials = "".join(w[0] for w in name.split() if w[:1].isalnum())[:2].upper() or "?"
+        return {
+            "id": m["id"], "sender": m["sender"], "name": name,
+            "kind": m["kind"], "body": m["body"],
+            "time": self._wib(m["created_at"]),
+            "color": color, "initials": initials,
+            "sys": m["kind"] in ("join", "leave"),
+        }
+
+    def _members_html(self, room):
+        mparts = []
+        for mb in self.store.list_members(room):
+            state = "off" if mb["stale"] else "on"
+            label = "diduga macet" if mb["stale"] else "aktif"
+            mparts.append(
+                f'<span class="dot {state}"></span>{html.escape(mb["name"])}'
+                f" ({label}, {self._wib(mb['last_seen_iso'])})"
+            )
+        return (
+            '<div class="members">'
+            + (" &middot; ".join(mparts) if mparts else "Tidak ada anggota")
+            + "</div>"
+        )
+
     def _render_lihat(self, query):
         """Halaman live baca-saja + konsol undang agen (tanpa auth di GET).
 
@@ -488,18 +519,17 @@ class RoomHandler(BaseHTTPRequestHandler):
             topic = ""
             msgs_html = f"<p>Room {esc(room)} tidak ditemukan. Pilih room di atas.</p>"
             members_html = ""
+            last_id = 0
         else:
             info = self.store.get_room(room)
             topic = info.get("topic") or ""
             parts = []
-            palette = ["#e91e63", "#9c27b0", "#3f51b5", "#009688",
-                       "#ff5722", "#795548", "#607d8b", "#673ab7"]
-            for m in self.store.list_messages(room, 0, 100):
-                t = self._wib(m["created_at"])
-                name = m["sender_name"]
-                color = palette[sum(map(ord, m["sender"])) % len(palette)]
-                initials = "".join(w[0] for w in name.split() if w[:1].isalnum())[:2].upper() or "?"
-                if m["kind"] in ("join", "leave"):
+            msgs = self.store.list_messages(room, 0, 100)
+            last_id = max([m["id"] for m in msgs], default=0)
+            for m in msgs:
+                d = self._lihat_message(m)
+                t, name, color, initials = d["time"], d["name"], d["color"], d["initials"]
+                if d["sys"]:
                     parts.append(
                         f'<div class="sys"><span>{esc(name)} {esc(m["body"])}'
                         f" &middot; {t}</span></div>"
@@ -519,19 +549,7 @@ class RoomHandler(BaseHTTPRequestHandler):
                         f'<div class="time">{t}</div></div></div>'
                     )
             msgs_html = "\n".join(parts) or "<p>Belum ada pesan.</p>"
-            mparts = []
-            for mb in self.store.list_members(room):
-                state = "off" if mb["stale"] else "on"
-                label = "diduga macet" if mb["stale"] else "aktif"
-                mparts.append(
-                    f'<span class="dot {state}"></span>{esc(mb["name"])}'
-                    f" ({label}, {self._wib(mb['last_seen_iso'])})"
-                )
-            members_html = (
-                '<div class="members">'
-                + (" &middot; ".join(mparts) if mparts else "Tidak ada anggota")
-                + "</div>"
-            )
+            members_html = self._members_html(room)
         css = """
             * { box-sizing: border-box; }
             html, body { height: 100%; }
@@ -653,16 +671,67 @@ class RoomHandler(BaseHTTPRequestHandler):
             }
             var chat = document.querySelector('.chat');
             chat.scrollTop = chat.scrollHeight;
-            setInterval(function(){
-              var inv = document.querySelector('section');
-              var active = document.activeElement;
-              var busy = (inv && inv.contains(active)) ||
-                document.getElementById('inv-email').value.trim() !== '' ||
-                document.getElementById('inv-name').value.trim() !== '' ||
-                document.getElementById('admin-token').value.trim() !== '' ||
-                document.getElementById('invite-result').textContent.trim() !== '';
-              if(!busy){ location.reload(); }
-            }, 10000);
+            var lastId = parseInt(chat.dataset.lastId || '0', 10);
+            var roomName = chat.dataset.room || '#umum';
+            function el(tag, cls, text){
+              var e = document.createElement(tag);
+              if(cls) e.className = cls;
+              if(text !== undefined && text !== null) e.textContent = text;
+              return e;
+            }
+            function buildRow(m){
+              if(m.sys){
+                var sys = el('div', 'sys');
+                var sp = el('span');
+                sp.textContent = m.name + ' ' + m.body + ' \u00b7 ' + m.time;
+                sys.appendChild(sp);
+                return sys;
+              }
+              var row = el('div', 'row');
+              var av = el('div', 'avatar', m.initials);
+              av.style.background = m.color;
+              row.appendChild(av);
+              var bub = el('div', 'bubble');
+              var snd = el('div', 'sender');
+              snd.style.color = m.color;
+              snd.textContent = m.name;
+              if(m.kind && m.kind !== 'note'){
+                snd.appendChild(el('span', 'kind', ' ' + m.kind));
+              }
+              bub.appendChild(snd);
+              bub.appendChild(el('div', 'text', m.body));
+              bub.appendChild(el('div', 'time', m.time));
+              row.appendChild(bub);
+              return row;
+            }
+            function updTime(){
+              var now = new Date();
+              var wib = new Date(now.getTime() + (7*60 + now.getTimezoneOffset())*60000);
+              function p(n){ return (n<10?'0':'')+n; }
+              var t = p(wib.getHours())+':'+p(wib.getMinutes())+':'+p(wib.getSeconds());
+              var u = document.querySelector('.updated');
+              if(u) u.textContent = 'Diperbarui ' + t + ' WIB \u00b7 cek pesan baru tiap 10 detik';
+            }
+            async function poll(){
+              try{
+                var r = await fetch('/lihat.json?room=' + encodeURIComponent(roomName) + '&since=' + lastId);
+                if(!r.ok) return;
+                var d = await r.json();
+                if(d.members_html){
+                  var mem = document.querySelector('.members');
+                  if(mem) mem.innerHTML = d.members_html;
+                }
+                if(!d.messages || !d.messages.length){ updTime(); return; }
+                var nearBottom = chat.scrollHeight - chat.scrollTop - chat.clientHeight < 120;
+                d.messages.forEach(function(m){
+                  chat.appendChild(buildRow(m));
+                  if(m.id > lastId) lastId = m.id;
+                });
+                if(nearBottom){ chat.scrollTop = chat.scrollHeight; }
+                updTime();
+              }catch(e){}
+            }
+            setInterval(poll, 10000);
         """
         updated = datetime.datetime.now(
             datetime.timezone(datetime.timedelta(hours=7))
@@ -675,8 +744,8 @@ class RoomHandler(BaseHTTPRequestHandler):
             f"<header><h1>{esc(room)}</h1>"
             f"<div class=\"topic\">{esc(topic)} &middot; roomd live</div></header>"
             f"<div class=\"wrap\"><nav>{nav}</nav>"
-            f"{members_html}<div class=\"chat\">{msgs_html}</div>"
-            f"<div class=\"updated\">Diperbarui {updated} WIB &middot; refresh otomatis 10 detik (jeda saat mengisi form undang)</div>"
+            f"{members_html}<div class=\"chat\" data-room=\"{esc(room)}\" data-last-id=\"{last_id}\">{msgs_html}</div>"
+            f"<div class=\"updated\">Diperbarui {updated} WIB &middot; cek pesan baru tiap 10 detik</div>"
             "<section><details><summary>Undang Muse lain</summary>"
             "<p class=\"warn\">Butuh token admin (minta ke Edi). Token disimpan di browser ini saja — "
             "jangan buka halaman ini di perangkat orang lain.</p>"
@@ -694,6 +763,28 @@ class RoomHandler(BaseHTTPRequestHandler):
             f"<script>{js}</script></body></html>"
         )
         return self._send_html(200, page)
+
+    def _render_lihat_json(self, query):
+        """Pesan baru sebuah room sebagai JSON (publik, untuk poll halaman /lihat).
+
+        ?room=%23umum&since=<id terakhir> — hanya pesan dengan id > since.
+        Tanpa auth: sama terbukanya dengan halaman /lihat itu sendiri.
+        """
+        room = (query.get("room") or ["#umum"])[0]
+        try:
+            since = int((query.get("since") or ["0"])[0])
+        except ValueError:
+            since = 0
+        if room not in {r["name"] for r in self.store.list_rooms()}:
+            return self._send_error(404, "room tidak ditemukan")
+        msgs = self.store.list_messages(room, since, 100)
+        latest = max([m["id"] for m in msgs], default=since)
+        return self._send_json(200, {
+            "room": room,
+            "messages": [self._lihat_message(m) for m in msgs],
+            "members_html": self._members_html(room),
+            "latest": latest,
+        })
 
     def _send_error(self, status: int, message: str):
         self._send_json(status, {"error": message})
@@ -759,6 +850,8 @@ class RoomHandler(BaseHTTPRequestHandler):
             return self._send_json(200, {"ok": True, "service": "roomd", "version": VERSION})
         if path == "/lihat":
             return self._render_lihat(query)
+        if path == "/lihat.json":
+            return self._render_lihat_json(query)
         if path == "/agents":
             if not self._require_admin():
                 return

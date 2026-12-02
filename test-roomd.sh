@@ -227,6 +227,24 @@ else
     pass "log server tidak mengandung token asli"
 fi
 
+# ---------------------------------------------------------------- /lihat + /lihat.json (poll tanpa reload)
+log "== /lihat: halaman + poll JSON =="
+expect_out "/lihat menampilkan room #tes" "Lala ikut" \
+    curl -fsS "$SERVER/lihat?room=%23tes"
+expect_out "/lihat memakai poll JSON" "lihat.json" \
+    curl -fsS "$SERVER/lihat?room=%23tes"
+if curl -fsS "$SERVER/lihat?room=%23tes" | grep -q "location.reload"; then
+    fail "/lihat tidak lagi reload penuh"
+else
+    pass "/lihat tidak lagi reload penuh"
+fi
+expect_out "/lihat.json menampilkan pesan baru #tes" "Lala ikut" \
+    curl -fsS "$SERVER/lihat.json?room=%23tes&since=0"
+expect_out "/lihat.json since besar mengembalikan daftar kosong" '"messages": \[\]' \
+    curl -fsS "$SERVER/lihat.json?room=%23tes&since=999999"
+run_fail "/lihat.json room tidak ada ditolak (404)" \
+    curl -fsS "$SERVER/lihat.json?room=%23tidakada&since=0"
+
 # ---------------------------------------------------------------- persistensi SQLite
 log "== persistensi =="
 python3 - "$TMP/rooms.db" <<'EOF' >"$TMP/db.txt"
